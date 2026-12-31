@@ -8,17 +8,31 @@ on:
   workflow_dispatch:
     inputs:
       gcc_version:
-        description: "Full GCC version (XX.Y)"
-        required: true
+        description: "Full GCC version (XX.Y), or leave empty to rebuild all published versions"
+        required: false
+        default: ""
 
 jobs:
+  versions:
+    uses: ./.github/workflows/list-versions.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image_name: gcc
+      version_pattern: '^[0-9]+\.[0-9]+$'
+      requested_version: ${{ inputs.gcc_version }}
+
   build:
+    needs: versions
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    outputs:
-      major: ${{ steps.get_major.outputs.major }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.versions) }}
 
     steps:
       - name: Checkout
@@ -33,8 +47,10 @@ jobs:
 
       - name: Normalize GCC version for git tag
         id: normalize
+        env:
+          GCC_VERSION: ${{ matrix.version }}
         run: |
-          version="${{ inputs.gcc_version }}"
+          version="$GCC_VERSION"
           if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then
             echo "gcc_version=${version}.0" >> $GITHUB_OUTPUT
           else
@@ -47,19 +63,18 @@ jobs:
           context: ./gcc
           push: true
           build-args: GCC_VERSION=${{ steps.normalize.outputs.gcc_version }}
-          tags: ghcr.io/k3dw/gcc:${{ inputs.gcc_version }}
-
-      - name: Get major version
-        id: get_major
-        run: |
-          echo "major=$(echo '${{ inputs.gcc_version }}' | cut -d. -f1)" >> $GITHUB_OUTPUT
+          tags: ghcr.io/k3dw/gcc:${{ matrix.version }}
 
   tag:
-    needs: build
+    needs: [versions, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ${{ fromJSON(needs.versions.outputs.majors) }}
     uses: ./.github/workflows/refresh-latest.yml
     permissions:
       contents: read
       packages: write
     with:
       image_name: gcc
-      prefix: ${{ needs.build.outputs.major }}
+      prefix: ${{ matrix.major }}

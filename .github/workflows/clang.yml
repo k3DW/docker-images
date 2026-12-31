@@ -8,17 +8,31 @@ on:
   workflow_dispatch:
     inputs:
       llvm_version:
-        description: "Full LLVM version (XX.Y.Z)"
-        required: true
+        description: "Full LLVM version (XX.Y.Z), or leave empty to rebuild all published versions"
+        required: false
+        default: ""
 
 jobs:
+  versions:
+    uses: ./.github/workflows/list-versions.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image_name: clang
+      version_pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+      requested_version: ${{ inputs.llvm_version }}
+
   build:
+    needs: versions
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    outputs:
-      major: ${{ steps.get_major.outputs.major }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.versions) }}
 
     steps:
       - name: Checkout
@@ -36,20 +50,19 @@ jobs:
         with:
           context: ./clang
           push: true
-          build-args: LLVM_VERSION=${{ inputs.llvm_version }}
-          tags: ghcr.io/k3dw/clang:${{ inputs.llvm_version }}
-
-      - name: Get major version
-        id: get_major
-        run: |
-          echo "major=$(echo '${{ inputs.llvm_version }}' | cut -d. -f1)" >> $GITHUB_OUTPUT
+          build-args: LLVM_VERSION=${{ matrix.version }}
+          tags: ghcr.io/k3dw/clang:${{ matrix.version }}
 
   tag:
-    needs: build
+    needs: [versions, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ${{ fromJSON(needs.versions.outputs.majors) }}
     uses: ./.github/workflows/refresh-latest.yml
     permissions:
       contents: read
       packages: write
     with:
       image_name: clang
-      prefix: ${{ needs.build.outputs.major }}
+      prefix: ${{ matrix.major }}

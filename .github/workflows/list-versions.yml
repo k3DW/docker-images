@@ -1,0 +1,78 @@
+# Copyright 2026 Braden Ganetsky
+# Distributed under the Boost Software License, Version 1.0.
+# https://www.boost.org/LICENSE_1_0.txt
+
+name: List versions
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "gcc or clang"
+        type: string
+        required: true
+      version_pattern:
+        type: string
+        required: true
+      requested_version:
+        type: string
+        required: true
+    outputs:
+      versions:
+        description: "Versions to rebuild (JSON)"
+        value: ${{ jobs.list.outputs.versions }}
+      majors:
+        description: "Major versions to tag (JSON)"
+        value: ${{ jobs.list.outputs.majors }}
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+      majors: ${{ steps.list.outputs.majors }}
+
+    steps:
+      - name: List versions
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ inputs.image_name }}
+          PATTERN: ${{ inputs.version_pattern }}
+          REQUESTED_VERSION: ${{ inputs.requested_version }}
+        run: |
+          if [ -n "$REQUESTED_VERSION" ]; then
+            versions="$REQUESTED_VERSION"
+          else
+            versions=$(gh api \
+              --paginate \
+              "/user/packages/container/${IMAGE}/versions" \
+              --jq '.[] | .metadata.container.tags // [] | .[]' \
+              | grep -E "$PATTERN" \
+              | sort -u -V || true)
+          fi
+
+          versions_json=$(printf '%s\n' "$versions" \
+            | sed '/^$/d' \
+            | sort -u -V \
+            | jq -R . \
+            | jq -sc .)
+
+          if [ "$versions_json" = "[]" ]; then
+            echo "No versions of ${IMAGE} found to rebuild" >&2
+            exit 1
+          fi
+
+          majors_json=$(printf '%s\n' "$versions" \
+            | sed '/^$/d' \
+            | cut -d. -f1 \
+            | sort -u -V \
+            | jq -R . \
+            | jq -sc .)
+
+          echo "versions=${versions_json}" >> "$GITHUB_OUTPUT"
+          echo "majors=${majors_json}" >> "$GITHUB_OUTPUT"
+          echo "Versions for ${IMAGE}: ${versions_json}"

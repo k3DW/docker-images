@@ -23,7 +23,18 @@ on:
         required: true
 
 jobs:
+  versions:
+    uses: ./.github/workflows/list-versions.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image_name: ${{ inputs.image_name }}
+      version_pattern: '^[0-9]+(\.[0-9]+)+$'
+      requested_version: ""
+
   tag-latest:
+    needs: versions
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,21 +50,15 @@ jobs:
 
       - name: Find and tag latest
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ inputs.image_name }}
+          PREFIX: ${{ inputs.prefix }}
+          VERSIONS: ${{ needs.versions.outputs.versions }}
         run: |
-          IMAGE="${{ inputs.image_name }}"
-          PREFIX="${{ inputs.prefix }}"
-
-          VERSIONS=$(gh api \
-            --paginate \
-            /user/packages/container/${IMAGE}/versions \
-            --jq '.[].metadata.container.tags[]' 2>/dev/null || echo "")
-
           HIGHEST=$(echo "$VERSIONS" \
-            | grep -E "^${PREFIX}" \
-            | grep -v -E "^${PREFIX}$" \
+            | jq -r '.[]' \
+            | grep -E "^${PREFIX}[.]" \
             | sort -V \
-            | tail -n1)
+            | tail -n1 || true)
 
           if [ -z "$HIGHEST" ]; then
             echo "No versions found matching prefix '${PREFIX}'"
